@@ -1,0 +1,70 @@
+name: Release
+
+# A version tag such as v0.2.0 builds the server image for x86 and ARM, puts it on the container registry of GitHub with the version and latest, and makes a release with the files to run it. A run by hand builds the image without pushing it, as a check. The server is built once and the image only copies it, so the ARM image needs no slow emulated build.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  image:
+    name: Server image
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      # The registry takes only lower case names, and a run by hand has no version.
+      - name: Pick the names
+        id: names
+        run: |
+          echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/sumizuri-sync" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=0.0.0-check" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v5
+      - name: Build the server
+        run: ./gradlew :server:installDist -Psync.version=${{ steps.names.outputs.version }} --console=plain
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - name: Sign in to the registry
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push the image
+        uses: docker/build-push-action@v6
+        with:
+          context: server
+          platforms: linux/amd64,linux/arm64
+          push: ${{ startsWith(github.ref, 'refs/tags/') }}
+          tags: |
+            ${{ steps.names.outputs.image }}:${{ steps.names.outputs.version }}
+            ${{ steps.names.outputs.image }}:latest
+      # The files to run the image go on the release too, so people can start it from the release alone.
+      - name: Name the files to run it
+        run: |
+          cp server/deploy/docker-compose.yml sumizuri-sync-docker-compose.yml
+          cp server/deploy/sumizuri.env.example sumizuri-sync.env.example
+      - name: Make the release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" sumizuri-sync-* --title "Sync server ${{ steps.names.outputs.version }}" --generate-notes
+      - uses: actions/upload-artifact@v7
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        with:
+          name: sumizuri-sync-docker
+          path: sumizuri-sync-*
+          retention-days: 1

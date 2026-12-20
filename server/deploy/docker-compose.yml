@@ -4,7 +4,7 @@
 
 services:
   sumizuri-sync:
-    image: ghcr.io/not-akari/sumizuri-sync:latest
+    image: ghcr.io/sumizuri/sumizuri-sync:latest
     restart: unless-stopped
     env_file: sumizuri.env
     ports:

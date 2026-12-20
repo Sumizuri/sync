@@ -3,7 +3,7 @@ FROM eclipse-temurin:21-jre
 
 LABEL org.opencontainers.image.title="Sumizuri sync server" \
       org.opencontainers.image.description="The sync server of the Sumizuri app. It keeps libraries locked, so it can not read them." \
-      org.opencontainers.image.source="https://github.com/not-akari/sumizuri"
+      org.opencontainers.image.source="https://github.com/Sumizuri/sync"
 
 # The server runs as its own user, never as root, and keeps everything in /data.
 RUN groupadd --system sumizuri \

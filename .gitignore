@@ -1,0 +1,13 @@
+build/
+.gradle/
+.kotlin/
+.idea/
+local.properties
+*.iml
+
+# The settings and data of a server run by hand. Only the example with no real values is kept.
+server/.env
+server/data/
+.env
+.env.*
+!.env.example
