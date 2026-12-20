@@ -61,10 +61,10 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" sumizuri-sync-* --title "Sync server ${{ steps.names.outputs.version }}" --generate-notes
+        run: gh release create "$GITHUB_REF_NAME" sumizuri-sync* --title "Sync server ${{ steps.names.outputs.version }}" --generate-notes
       - uses: actions/upload-artifact@v7
         if: ${{ !startsWith(github.ref, 'refs/tags/') }}
         with:
           name: sumizuri-sync-docker
-          path: sumizuri-sync-*
+          path: sumizuri-sync*
           retention-days: 1
