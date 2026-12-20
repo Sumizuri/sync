@@ -1,0 +1,46 @@
+name: Server problem
+description: Your own sync server does not work as it should.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please update to the [newest server release](https://github.com/Sumizuri/sync/releases/latest) first, and look for an open issue about it. The [server guide](https://sumizuri.notakari.com/sync-server) covers setting it up.
+
+        A problem in the app that is not about your server goes to [the app repo](https://github.com/Sumizuri/sumizuri/issues/new/choose).
+  - type: input
+    id: version
+    attributes:
+      label: Server version
+      description: The image tag you run, such as latest or v0.1.0.
+      placeholder: v0.1.0
+    validations:
+      required: true
+  - type: dropdown
+    id: database
+    attributes:
+      label: Database
+      options:
+        - SQLite, the default
+        - PostgreSQL
+    validations:
+      required: true
+  - type: input
+    id: app
+    attributes:
+      label: App version
+      description: Optional. In Settings, About of the app.
+      placeholder: "0.5.6"
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what happened, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Server log
+      description: Optional. From `docker compose logs sumizuri-sync`. Take out addresses, names and anything private first.
+      render: text
