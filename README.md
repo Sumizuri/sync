@@ -1,6 +1,6 @@
 # Sumizuri sync
 
-The sync server of [Sumizuri](https://github.com/not-akari/sumizuri), and the code it shares with the app.
+The sync server of [Sumizuri](https://github.com/Sumizuri/sumizuri), and the code it shares with the app.
 
 ## What is here
 
