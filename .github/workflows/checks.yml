@@ -27,7 +27,7 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-      - uses: gradle/actions/setup-gradle@v5
+      - uses: gradle/actions/setup-gradle@v6
       - name: Format
         run: ./gradlew spotlessCheck --console=plain
       # The app builds the shared code for Android and the iPhone too. Those builds run in the checks of the app.
