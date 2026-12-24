@@ -47,8 +47,20 @@ private val Steps: List<JdbcTransaction.() -> Unit> = listOf(
 // Opens the database the setting names through a pool, and brings its layout up to the newest step.
 class ServerDatabase(val setting: DatabaseSetting) {
     private val source = HikariDataSource(poolFor(setting))
-    val db: Database = Database.connect(
-        source,
+    val db: Database = connect(source)
+
+    // For transactions that only read. SQLite takes one writer at a time, so its reads have connections of their own and never stand in the line of the writes. Postgres has no such line and uses the same ones for both.
+    private val readSource = if (setting is DatabaseSetting.Sqlite) {
+        HikariDataSource(
+            sqlite(setting, writes = false),
+        )
+    } else {
+        source
+    }
+    val reads: Database = if (readSource === source) db else connect(readSource)
+
+    private fun connect(from: HikariDataSource) = Database.connect(
+        from,
         databaseConfig = DatabaseConfig {
             // SQLite only takes these two levels, and serializable keeps its writes in order.
             if (setting is DatabaseSetting.Sqlite) defaultIsolationLevel = Connection.TRANSACTION_SERIALIZABLE
@@ -78,31 +90,37 @@ class ServerDatabase(val setting: DatabaseSetting) {
         return Steps.size - current
     }
 
-    fun close() = source.close()
+    fun close() {
+        readSource.close()
+        source.close()
+    }
 
     private companion object {
-        fun poolFor(setting: DatabaseSetting) = HikariConfig().apply {
-            poolName = "sumizuri"
-            when (setting) {
-                is DatabaseSetting.Sqlite -> {
-                    setting.file.absoluteFile.parentFile
-                        ?.mkdirs()
-                    jdbcUrl = "jdbc:sqlite:${setting.file.absolutePath}"
-                    // Readers do not wait for a writer, a busy file is waited on for a while instead of failing, and links between tables are checked.
-                    addDataSourceProperty("journal_mode", "WAL")
-                    addDataSourceProperty("busy_timeout", "5000")
-                    addDataSourceProperty("foreign_keys", "true")
-                    maximumPoolSize = 4
-                    transactionIsolation = "TRANSACTION_SERIALIZABLE"
-                }
+        fun poolFor(setting: DatabaseSetting) = when (setting) {
+            is DatabaseSetting.Sqlite -> sqlite(setting, writes = true)
 
-                is DatabaseSetting.Postgres -> {
-                    jdbcUrl = setting.jdbcUrl
-                    setting.user?.let { username = it }
-                    setting.password?.let { password = it }
-                    maximumPoolSize = 10
-                }
+            is DatabaseSetting.Postgres -> HikariConfig().apply {
+                poolName = "sumizuri"
+                jdbcUrl = setting.jdbcUrl
+                setting.user?.let { username = it }
+                setting.password?.let { password = it }
+                maximumPoolSize = 10
             }
+        }
+
+        fun sqlite(setting: DatabaseSetting.Sqlite, writes: Boolean) = HikariConfig().apply {
+            poolName = if (writes) "sumizuri" else "sumizuri-reads"
+            setting.file.absoluteFile.parentFile
+                ?.mkdirs()
+            jdbcUrl = "jdbc:sqlite:${setting.file.absolutePath}"
+            // Readers do not wait for a writer, a busy file is waited on for a while instead of failing, and links between tables are checked.
+            addDataSourceProperty("journal_mode", "WAL")
+            addDataSourceProperty("busy_timeout", "5000")
+            addDataSourceProperty("foreign_keys", "true")
+            // A write holds its place from its start. One that reads first and writes later is refused at once, with no wait, when another write came in between. With one connection the writes wait here for their turn.
+            if (writes) addDataSourceProperty("transaction_mode", "IMMEDIATE")
+            maximumPoolSize = if (writes) 1 else 4
+            transactionIsolation = "TRANSACTION_SERIALIZABLE"
         }
     }
 }

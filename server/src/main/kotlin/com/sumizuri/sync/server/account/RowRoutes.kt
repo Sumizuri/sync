@@ -46,10 +46,10 @@ import org.jetbrains.exposed.v1.jdbc.update
 import java.util.Base64
 
 // The rows of a library: a device fetches the changes after the number it last saw, a page at a time, and sends the rows it changed in batches. The server only numbers and keeps the locked rows, and never opens one.
-fun Route.rowRoutes(db: Database, sessions: Sessions, maxBytes: Long, live: LiveSettings) {
+fun Route.rowRoutes(db: Database, reads: Database, sessions: Sessions, maxBytes: Long, live: LiveSettings) {
     get("/v1/libraries/{id}/rows") {
         val session = sessions.of(call)
-        val id = ownLibrary(db, session, call)
+        val id = ownLibrary(reads, session, call)
         val after = call.request.queryParameters["after"]
             ?.toLongOrNull()
             ?.coerceAtLeast(0) ?: 0
@@ -57,7 +57,7 @@ fun Route.rowRoutes(db: Database, sessions: Sessions, maxBytes: Long, live: Live
             ?.toIntOrNull()
             ?.coerceIn(1, RowLimits.PerBatch) ?: RowLimits.PerBatch
         val page = withContext(Dispatchers.IO) {
-            transaction(db) {
+            transaction(reads) {
                 val head = Libraries.select(Libraries.rowHead).where { Libraries.id eq id }.single()[Libraries.rowHead]
                 val found = SyncRows
                     .selectAll()
@@ -88,7 +88,7 @@ fun Route.rowRoutes(db: Database, sessions: Sessions, maxBytes: Long, live: Live
 
     post("/v1/libraries/{id}/rows") {
         val session = sessions.of(call)
-        val id = ownLibrary(db, session, call)
+        val id = ownLibrary(reads, session, call)
         // The rows are base64 inside the JSON, so a batch is a third bigger than the rows it carries.
         if ((call.request.contentLength() ?: 0) > maxBytes * 4 / 3 + 65_536) throw tooLarge(maxBytes)
         val push = if (call.request.headers[Rows.PackedHeader] == "zlib") {
