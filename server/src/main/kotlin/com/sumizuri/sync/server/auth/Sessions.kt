@@ -20,7 +20,7 @@ data class Session(val userId: Long, val username: String, val deviceId: Long, v
 }
 
 // Finds the device of a token. A device that was signed out, or an account that was turned off, is turned away.
-class Sessions(private val db: Database) {
+class Sessions(private val db: Database, val reads: Database) {
     fun of(call: ApplicationCall): Session {
         val header = call.request.headers["Authorization"].orEmpty()
         val token =
@@ -28,22 +28,18 @@ class Sessions(private val db: Database) {
                 ?: throw signedOut()
         val hash = ServerCrypto.sha256Hex(token)
         val now = System.currentTimeMillis()
-        val row = transaction(db) {
+        val row = transaction(reads) {
             Devices
                 .join(Users, JoinType.INNER, Devices.userId, Users.id)
                 .selectAll()
                 .where {
                     Devices.tokenHash eq hash
                 }.singleOrNull()
-                ?.also { found ->
-                    // When the device was last seen is kept to the minute, so a busy device does not write on every request.
-                    if (now - found[Devices.lastSeen] >
-                        60_000
-                    ) {
-                        Devices.update({ Devices.id eq found[Devices.id] }) { it[lastSeen] = now }
-                    }
-                }
         } ?: throw signedOut()
+        // When the device was last seen is kept to the minute, so a busy device does not write on every request.
+        if (now - row[Devices.lastSeen] > 60_000) {
+            transaction(db) { Devices.update({ Devices.id eq row[Devices.id] }) { it[lastSeen] = now } }
+        }
         if (row[Users.disabled]) {
             throw ApiException(
                 HttpStatusCode.Forbidden,

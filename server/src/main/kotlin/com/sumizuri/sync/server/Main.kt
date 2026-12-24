@@ -73,7 +73,7 @@ fun main() {
     }
     val live = LiveSettings(database.db, config.pinned)
     val accounts = Accounts(database.db, setup)
-    val sessions = Sessions(database.db)
+    val sessions = Sessions(database.db, database.reads)
     val limiter = TryLimiter(setup.secret, maxTries = { live.number(ServerSettings.WrongTries) })
     embeddedServer(Netty, port = config.port, host = config.host) {
         sumizuri(config, live, setup, accounts, limiter, sessions)
@@ -142,6 +142,6 @@ fun Application.sumizuri(
         userManagementRoutes(accounts.db, sessions, config, live, StartedAt)
         serverSettingsRoutes(sessions, live)
         snapshotRoutes(accounts.db, sessions, config.maxUploadMb * 1_048_576L, live)
-        rowRoutes(accounts.db, sessions, config.maxUploadMb * 1_048_576L, live)
+        rowRoutes(accounts.db, sessions.reads, sessions, config.maxUploadMb * 1_048_576L, live)
     }
 }
