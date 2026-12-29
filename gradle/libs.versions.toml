@@ -8,9 +8,9 @@ android-compileSdkMinor = "2"
 android-minSdk = "24"
 kotlin = "2.5.0"
 serialization = "1.13.0"
-ktor = "3.6.2"
-logback = "1.6.8"
-exposed = "1.6.1"
+ktor = "3.6.3"
+logback = "1.6.10"
+exposed = "1.6.2"
 cryptography = "0.6.0"
 
 [libraries]
