@@ -1,4 +1,4 @@
-# Dependabot keeps the actions of the workflows current, in one pull request a week.
+# Dependabot keeps the actions of the workflows current once a week, and the libraries and the Java of the image once a month.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -8,6 +8,31 @@ updates:
     groups:
       actions:
         patterns: ["*"]
+    commit-message:
+      prefix: Build
+    labels: [dependencies]
+  - package-ecosystem: gradle
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      libraries:
+        patterns: ["*"]
+        update-types: [minor, patch]
+    ignore:
+      - dependency-name: "*"
+        update-types: [version-update:semver-major]
+    commit-message:
+      prefix: Build
+    labels: [dependencies]
+  # The image stays on the Java the server is built for, so only its smaller updates come.
+  - package-ecosystem: docker
+    directory: /server
+    schedule:
+      interval: monthly
+    ignore:
+      - dependency-name: "*"
+        update-types: [version-update:semver-major]
     commit-message:
       prefix: Build
     labels: [dependencies]
