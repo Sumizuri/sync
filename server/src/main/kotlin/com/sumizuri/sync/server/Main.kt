@@ -25,6 +25,7 @@ import io.ktor.server.application.log
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.netty.Netty
 import io.ktor.server.plugins.BadRequestException
+import io.ktor.server.plugins.PayloadTooLargeException
 import io.ktor.server.plugins.calllogging.CallLogging
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.plugins.forwardedheaders.XForwardedHeaders
@@ -107,8 +108,12 @@ fun Application.sumizuri(
         exception<ApiException> { call, problem ->
             call.respond(problem.status, ApiError(problem.code, problem.message.orEmpty()))
         }
-        // A body that is not the JSON the address expects.
-        exception<BadRequestException> { call, _ ->
+        exception<PayloadTooLargeException> { call, _ -> call.respondTooLarge() }
+        // A body that is not the JSON the address expects. One cut off by the limit ends up here too.
+        exception<BadRequestException> { call, problem ->
+            if (generateSequence<Throwable>(problem) { it.cause }.any { it is PayloadTooLargeException }) {
+                return@exception call.respondTooLarge()
+            }
             call.respond(
                 HttpStatusCode.BadRequest,
                 ApiError(ErrorCodes.BadRequest, "The request is not in the form this address expects."),
@@ -123,6 +128,7 @@ fun Application.sumizuri(
             )
         }
     }
+    limitBodies(config.maxUploadMb * 1_048_576L)
     startHousekeeping(accounts.db, live)
     routing {
         get(V1.Info) {
