@@ -17,6 +17,7 @@ import com.sumizuri.sync.server.Config
 import com.sumizuri.sync.server.LiveSettings
 import com.sumizuri.sync.server.ServerVersion
 import com.sumizuri.sync.server.account.rowsOfUser
+import com.sumizuri.sync.server.account.storedSum
 import com.sumizuri.sync.server.auth.Session
 import com.sumizuri.sync.server.auth.Sessions
 import com.sumizuri.sync.server.badRequest
@@ -46,7 +47,6 @@ import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.SortOrder
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.isNull
-import org.jetbrains.exposed.v1.core.sum
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import org.jetbrains.exposed.v1.jdbc.select
@@ -62,6 +62,7 @@ fun Route.userManagementRoutes(db: Database, sessions: Sessions, config: Config,
             transaction(db) {
                 val users = Users.selectAll().toList()
                 val devices = Devices.selectAll().toList()
+                val allRows = storedSum()
                 val dayAgo = System.currentTimeMillis() - 86_400_000L
                 AdminOverview(
                     serverName = live.name,
@@ -81,10 +82,9 @@ fun Route.userManagementRoutes(db: Database, sessions: Sessions, config: Config,
                     profiles = Libraries.selectAll().count().toInt(),
                     storedBytes = Snapshots.select(Snapshots.size).sumOf { it[Snapshots.size] } + (
                         SyncRows
-                            .select(SyncRows.size.sum())
+                            .select(allRows)
                             .singleOrNull()
-                            ?.get(SyncRows.size.sum())
-                            ?.toLong() ?: 0L
+                            ?.get(allRows) ?: 0L
                         ),
                     openInvites = Invites.selectAll().where { Invites.usedBy.isNull() }.count {
                         (

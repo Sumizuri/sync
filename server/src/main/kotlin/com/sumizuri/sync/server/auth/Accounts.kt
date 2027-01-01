@@ -145,17 +145,20 @@ class Accounts(val db: Database, private val setup: Setup) {
         val matches = ServerCrypto.checkSecret(proof, row?.get(Users.passwordCheck) ?: decoy)
         // A deleted person is gone as far as signing in goes, even while an admin could still bring them back.
         if (row == null || !matches || row[Users.deletedAt] != null) throw wrongSignIn()
-        if (row[Users.disabled]) {
-            throw ApiException(
-                HttpStatusCode.Forbidden,
-                ErrorCodes.AccountDisabled,
-                "This account was turned off by the server's owner.",
-            )
-        }
+        checkOn(row)
         checkCode(row, request.code)
         return transaction(db) {
             signIn(row[Users.id], row[Users.username], roleOf(row), row[Users.keyByPassword], request.device)
         }
+    }
+
+    private fun checkOn(row: ResultRow) {
+        if (!row[Users.disabled]) return
+        throw ApiException(
+            HttpStatusCode.Forbidden,
+            ErrorCodes.AccountDisabled,
+            "This account was turned off by the server's owner.",
+        )
     }
 
     // The account key locked with the recovery key, given only for the right recovery proof.
@@ -167,6 +170,7 @@ class Accounts(val db: Database, private val setup: Setup) {
         checkDevice(request.device)
         checkPassword(request.password)
         val row = checkRecovery(request.username, request.recoveryProof)
+        checkOn(row)
         val passwordCheck = ServerCrypto.hashSecret(bytes(request.password.proof, Limits.ProofBytes, "proof"))
         val userId = row[Users.id]
         return transaction(db) {

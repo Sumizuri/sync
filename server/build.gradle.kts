@@ -5,14 +5,15 @@ plugins {
 }
 
 // The headless sync server. It is run with its settings in the environment or in a .env file next to it, and the release packs it into a Docker image.
-// A release tag sets the version. A build by hand says 0.1.1.
-version = providers.gradleProperty("sync.version").getOrElse("0.1.1")
+// A release tag sets the version. A build by hand says 0.1.2.
+version = providers.gradleProperty("sync.version").getOrElse("0.1.2")
 
 dependencies {
     // The shared code sits beside the server, as :sync:core in the app and as :core in this repo.
     implementation(project(path.substringBeforeLast(":") + ":core"))
     implementation(libs.ktor.server.core)
     implementation(libs.ktor.server.netty)
+    implementation(libs.ktor.server.bodyLimit)
     implementation(libs.ktor.server.contentNegotiation)
     implementation(libs.ktor.server.callLogging)
     implementation(libs.ktor.server.statusPages)

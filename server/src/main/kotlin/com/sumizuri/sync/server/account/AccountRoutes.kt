@@ -47,7 +47,6 @@ import org.jetbrains.exposed.v1.core.SortOrder
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.neq
-import org.jetbrains.exposed.v1.core.sum
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.select
@@ -203,13 +202,13 @@ fun Route.accountRoutes(accounts: Accounts, sessions: Sessions, limiter: TryLimi
         val libraries = withContext(Dispatchers.IO) {
             // The details of each snapshot come along, but never its bytes.
             transaction(db) {
-                val total = SyncRows.size.sum()
+                val total = storedSum()
                 val rowBytes = Libraries
                     .join(SyncRows, JoinType.INNER, Libraries.id, SyncRows.libraryId)
                     .select(Libraries.id, total)
                     .where { Libraries.userId eq session.userId }
                     .groupBy(Libraries.id)
-                    .associate { it[Libraries.id] to (it[total]?.toLong() ?: 0L) }
+                    .associate { it[Libraries.id] to (it[total] ?: 0L) }
                 Libraries
                     .join(Snapshots, JoinType.LEFT, Libraries.id, Snapshots.libraryId)
                     .select(Libraries.columns + listOf(Snapshots.size, Snapshots.createdAt, Snapshots.deviceName))

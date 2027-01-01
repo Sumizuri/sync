@@ -42,28 +42,7 @@ fun Route.snapshotRoutes(db: Database, sessions: Sessions, maxBytes: Long, live:
         val bytes = call.receive<ByteArray>()
         if (bytes.isEmpty()) badRequest("The snapshot is empty.")
         if (bytes.size > maxBytes) throw tooLarge(maxBytes)
-        // The storage limit of each person counts their other profiles too, since this copy takes the place of the last one of this profile.
         val limitMb = live.number(ServerSettings.UserStorageMb)
-        if (limitMb > 0) {
-            val others = withContext(Dispatchers.IO) {
-                transaction(db) {
-                    Libraries
-                        .join(Snapshots, JoinType.INNER, Libraries.id, Snapshots.libraryId)
-                        .select(Snapshots.size)
-                        .where { (Libraries.userId eq session.userId) and (Libraries.id neq id) }
-                        .sumOf { it[Snapshots.size] }
-                }
-            }
-            if (others + bytes.size >
-                limitMb * 1_048_576L
-            ) {
-                throw ApiException(
-                    HttpStatusCode.PayloadTooLarge,
-                    ErrorCodes.TooLarge,
-                    "This would go over your storage limit on this server ($limitMb MB).",
-                )
-            }
-        }
         // A device that says which copy it built on only replaces that copy, so two devices sending at once cannot lose each other's changes. Zero means it built on no copy.
         val base = call.request.headers["X-Snapshot-Base"]?.toLongOrNull()
         val at = withContext(Dispatchers.IO) {
@@ -81,6 +60,21 @@ fun Route.snapshotRoutes(db: Database, sessions: Sessions, maxBytes: Long, live:
                         ErrorCodes.Changed,
                         "The copy on the server changed since this device read it.",
                     )
+                }
+                // The storage limit of each person counts their other profiles and all their rows too. This copy takes the place of the last one of this profile.
+                if (limitMb > 0) {
+                    val others = Libraries
+                        .join(Snapshots, JoinType.INNER, Libraries.id, Snapshots.libraryId)
+                        .select(Snapshots.size)
+                        .where { (Libraries.userId eq session.userId) and (Libraries.id neq id) }
+                        .sumOf { it[Snapshots.size] }
+                    if (others + rowsOfUser(session.userId) + bytes.size > limitMb * 1_048_576L) {
+                        throw ApiException(
+                            HttpStatusCode.PayloadTooLarge,
+                            ErrorCodes.TooLarge,
+                            "This would go over your storage limit on this server ($limitMb MB).",
+                        )
+                    }
                 }
                 val now = maxOf(System.currentTimeMillis(), current + 1)
                 Snapshots.upsert {

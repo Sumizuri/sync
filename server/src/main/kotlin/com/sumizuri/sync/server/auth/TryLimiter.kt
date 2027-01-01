@@ -13,7 +13,7 @@ class TryLimiter(
     private val maxTries: () -> Int,
     private val pause: Duration = 15.minutes,
 ) {
-    private class Tries(var count: Int = 0, var pausedUntil: Long = 0)
+    private class Tries(var count: Int = 0, var pausedUntil: Long = 0, var lastAt: Long = 0)
 
     private val tries = ConcurrentHashMap<String, Tries>()
 
@@ -41,6 +41,7 @@ class TryLimiter(
         for (key in keys) {
             val entry = tries.getOrPut(key) { Tries() }
             synchronized(entry) {
+                entry.lastAt = now
                 entry.count++
                 if (entry.count >= maxTries()) {
                     entry.pausedUntil = now + pause.inWholeMilliseconds
@@ -49,7 +50,14 @@ class TryLimiter(
             }
         }
         // Old entries are dropped now and then, so the map cannot grow without end.
-        if (tries.size > 10_000) tries.entries.removeIf { it.value.pausedUntil < now && it.value.count == 0 }
+        if (tries.size > MostKept) {
+            val old = now - pause.inWholeMilliseconds
+            tries.entries.removeIf { it.value.pausedUntil < now && (it.value.count == 0 || it.value.lastAt < old) }
+        }
+    }
+
+    private companion object {
+        const val MostKept = 10_000
     }
 
     fun succeeded(vararg keys: String) {

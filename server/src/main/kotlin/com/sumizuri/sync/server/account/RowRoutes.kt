@@ -13,6 +13,7 @@ import com.sumizuri.sync.server.LiveSettings
 import com.sumizuri.sync.server.auth.Session
 import com.sumizuri.sync.server.auth.Sessions
 import com.sumizuri.sync.server.badRequest
+import com.sumizuri.sync.server.batchMost
 import com.sumizuri.sync.server.db.Libraries
 import com.sumizuri.sync.server.db.Snapshots
 import com.sumizuri.sync.server.db.SyncRows
@@ -30,11 +31,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import org.jetbrains.exposed.v1.core.JoinType
+import org.jetbrains.exposed.v1.core.LongColumnType
 import org.jetbrains.exposed.v1.core.SortOrder
 import org.jetbrains.exposed.v1.core.and
+import org.jetbrains.exposed.v1.core.castTo
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.greater
 import org.jetbrains.exposed.v1.core.inList
+import org.jetbrains.exposed.v1.core.lessEq
 import org.jetbrains.exposed.v1.core.statements.api.ExposedBlob
 import org.jetbrains.exposed.v1.core.sum
 import org.jetbrains.exposed.v1.jdbc.Database
@@ -59,11 +63,23 @@ fun Route.rowRoutes(db: Database, reads: Database, sessions: Sessions, maxBytes:
         val page = withContext(Dispatchers.IO) {
             transaction(reads) {
                 val head = Libraries.select(Libraries.rowHead).where { Libraries.id eq id }.single()[Libraries.rowHead]
-                val found = SyncRows
-                    .selectAll()
+                // The sizes are looked at first, so the page ends before it is too big to hold in memory. One row always goes.
+                val sizes = SyncRows
+                    .select(SyncRows.seq, SyncRows.size)
                     .where { (SyncRows.libraryId eq id) and (SyncRows.seq greater after) }
                     .orderBy(SyncRows.seq, SortOrder.ASC)
                     .limit(limit + 1)
+                    .map { it[SyncRows.seq] to it[SyncRows.size] }
+                var bytes = 0L
+                val fit = sizes
+                    .take(limit)
+                    .takeWhile { (_, size) -> (bytes == 0L || bytes + size <= PageBytes).also { bytes += size } }
+                val last = fit.lastOrNull()?.first ?: return@transaction RowPage(emptyList(), head, false)
+                val rows = SyncRows
+                    .selectAll()
+                    .where {
+                        (SyncRows.libraryId eq id) and (SyncRows.seq greater after) and (SyncRows.seq lessEq last)
+                    }.orderBy(SyncRows.seq, SortOrder.ASC)
                     .map {
                         RowOut(
                             it[SyncRows.rowId],
@@ -71,7 +87,7 @@ fun Route.rowRoutes(db: Database, reads: Database, sessions: Sessions, maxBytes:
                             base64.encodeToString(it[SyncRows.data].bytes),
                         )
                     }
-                RowPage(found.take(limit), head, found.size > limit)
+                RowPage(rows, head, sizes.size > fit.size)
             }
         }
         // A device that asks gets the page packed, which is about a third smaller.
@@ -89,11 +105,10 @@ fun Route.rowRoutes(db: Database, reads: Database, sessions: Sessions, maxBytes:
     post("/v1/libraries/{id}/rows") {
         val session = sessions.of(call)
         val id = ownLibrary(reads, session, call)
-        // The rows are base64 inside the JSON, so a batch is a third bigger than the rows it carries.
-        if ((call.request.contentLength() ?: 0) > maxBytes * 4 / 3 + 65_536) throw tooLarge(maxBytes)
+        if ((call.request.contentLength() ?: 0) > batchMost(maxBytes)) throw tooLarge(maxBytes)
         val push = if (call.request.headers[Rows.PackedHeader] == "zlib") {
             val unpacked =
-                Rows.unpack(call.receive<ByteArray>(), (maxBytes * 4 / 3 + 65_536).toInt())
+                Rows.unpack(call.receive<ByteArray>(), batchMost(maxBytes).coerceAtMost(MostUnpacked).toInt())
                     ?: badRequest("The packed batch could not be read or is too big.")
             runCatching { wire.decodeFromString(RowPush.serializer(), unpacked.decodeToString()) }.getOrNull()
                 ?: badRequest("The batch is not valid.")
@@ -134,8 +149,8 @@ fun Route.rowRoutes(db: Database, reads: Database, sessions: Sessions, maxBytes:
                     .select(SyncRows.rowId, SyncRows.seq, SyncRows.size)
                     .where { (SyncRows.libraryId eq id) and (SyncRows.rowId inList ids) }
                     .associate { it[SyncRows.rowId] to (it[SyncRows.seq] to it[SyncRows.size]) }
-                // Another device changed one of these rows since this device fetched, so it fetches and merges again first.
-                if (current.values.any { (seq, _) -> seq > push.base }) {
+                // Another device changed one of these rows since this device fetched, so it fetches and merges again first. A number the library never reached, such as after an older copy of the server was put back, says nothing about what the device has seen.
+                if (push.base !in 0..head || current.values.any { (seq, _) -> seq > push.base }) {
                     throw ApiException(
                         HttpStatusCode.Conflict,
                         ErrorCodes.Changed,
@@ -174,6 +189,12 @@ fun Route.rowRoutes(db: Database, reads: Database, sessions: Sessions, maxBytes:
     }
 }
 
+// How many bytes of rows one page carries at most. A device asks for the next page when more are left.
+private const val PageBytes = 24L * 1024 * 1024
+
+// The most a packed batch may unpack to, as an array holds no more.
+private const val MostUnpacked = 1024L * 1024 * 1024
+
 private val base64 = Base64.getEncoder()
 private val wire = Json { ignoreUnknownKeys = true }
 
@@ -189,7 +210,7 @@ internal fun storedBy(session: Session): Long {
 
 // The bytes of the rows of one person, or of one library when it is given.
 internal fun rowsOfUser(userId: Long, libraryId: Long? = null): Long {
-    val total = SyncRows.size.sum()
+    val total = storedSum()
     return Libraries
         .join(SyncRows, JoinType.INNER, Libraries.id, SyncRows.libraryId)
         .select(total)
@@ -202,9 +223,11 @@ internal fun rowsOfUser(userId: Long, libraryId: Long? = null): Long {
                 (Libraries.userId eq userId) and (Libraries.id eq libraryId)
             }
         }.singleOrNull()
-        ?.get(total)
-        ?.toLong() ?: 0L
+        ?.get(total) ?: 0L
 }
+
+// The size of rows added up as a long number, since those of a big library do not fit in a short one.
+internal fun storedSum() = SyncRows.size.castTo(LongColumnType()).sum()
 
 private fun tooLarge(maxBytes: Long) = ApiException(
     HttpStatusCode.PayloadTooLarge,
